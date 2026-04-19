@@ -334,6 +334,36 @@ public class XGBRegressorTest
         TestUtils.AssertAreEqual(expected, actual);
     }
 
+    [TestMethod]
+    public void XGBRegressorTest_CrossValidate_ReturnsOneResultPerRound()
+    {
+        var dataTrain = TestUtils.DataTrain;
+        var labelsTrain = TestUtils.LabelsTrain;
+
+        using var dTrain = new XGBoostSharp.Lib.DMatrix(dataTrain, labelsTrain);
+        using var sut = CreateSut();
+
+        var results = sut.CrossValidate(dTrain, nFold: 3, metrics: new[] { "rmse" });
+
+        // One CvIterationResult per boosting round.
+        Assert.AreEqual(100, results.Length);
+
+        // Every result should have train-rmse and test-rmse populated.
+        foreach (var r in results)
+        {
+            Assert.IsTrue(r.TrainMean.ContainsKey("train-rmse"),
+                $"Iteration {r.Iteration}: train-rmse missing from TrainMean.");
+            Assert.IsTrue(r.TestMean.ContainsKey("test-rmse"),
+                $"Iteration {r.Iteration}: test-rmse missing from TestMean.");
+            Assert.IsTrue(r.TrainMean["train-rmse"] > 0, "train-rmse should be positive.");
+            Assert.IsTrue(r.TestMean["test-rmse"] > 0, "test-rmse should be positive.");
+        }
+
+        // Sanity check: training error should generally decrease over rounds.
+        Assert.IsTrue(results[0].TrainMean["train-rmse"] >= results[^1].TrainMean["train-rmse"],
+            "Expected training RMSE to decrease (or stay equal) over boosting rounds.");
+    }
+
     // Specify all hyperparameters to make tests independant of changing
     // defaults.
     static XGBRegressor CreateSut(int nEstimators = 100,

@@ -34,6 +34,8 @@ public static class ParameterNames
     public const string device = nameof(device);
     public const string validate_parameters = nameof(validate_parameters);
     public const string sampling_method = nameof(sampling_method);
+    public const string eval_metric = nameof(eval_metric);
+    public const string multi_strategy = nameof(multi_strategy);
 
     // for DART
     public const string sample_type = nameof(sample_type);
@@ -42,6 +44,5 @@ public static class ParameterNames
     public const string one_drop = nameof(one_drop);
     public const string skip_drop = nameof(skip_drop);
     public const string num_class = nameof(num_class);
-    public const string multi_strategy = nameof(multi_strategy);
 #pragma warning restore IDE1006 // Naming Styles
 }

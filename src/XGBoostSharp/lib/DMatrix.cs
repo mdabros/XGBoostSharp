@@ -127,6 +127,13 @@ public class DMatrix : IDisposable
         return new DMatrix(new SafeDMatrixHandle(handle));
     }
 
+    /// <summary>
+    /// Wraps a raw DMatrix handle returned by a native call (e.g. XGDMatrixSliceDMatrix)
+    /// in a managed <see cref="DMatrix"/> that owns and disposes the handle.
+    /// </summary>
+    internal static DMatrix FromHandle(IntPtr handle) =>
+        new(new SafeDMatrixHandle(handle));
+
     DMatrix(SafeDMatrixHandle handle)
     {
         m_safeDMatrixHandle = handle;
