@@ -206,7 +206,7 @@ public abstract class XGBModelBase : IDisposable
         {
             var start = (long)f * n / nFold;
             var end = (long)(f + 1) * n / nFold;
-            folds[f] = indices.Skip((int)start).Take((int)(end - start)).ToArray();
+            folds[f] = [.. indices.Skip((int)start).Take((int)(end - start))];
         }
         return folds;
     }
