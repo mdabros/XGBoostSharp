@@ -67,10 +67,6 @@ var history = regressor.CrossValidate(dtrain, nFold: 5, metrics: ["rmse", "mae"]
 var finalValidationRmse = history[^1].TestMean["test-rmse"];
 ```
 
-This is shuffled, row-based k-fold CV. It does not support stratified or grouped folds,
-custom splits, early stopping, or out-of-fold predictions. If a metric is undefined on
-any fold (for example, AUC on a single-class fold), its aggregate is `NaN`.
-
 ## DMatrix
 ```csharp
 // Create from a 2D float array.
