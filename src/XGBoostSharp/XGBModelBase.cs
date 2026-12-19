@@ -2,7 +2,6 @@
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
-using System.Runtime.InteropServices;
 using XGBoostSharp.Lib;
 
 namespace XGBoostSharp;
@@ -87,10 +86,10 @@ public abstract class XGBModelBase : IDisposable
     /// Performs k-fold cross-validation using the current model parameters.
     /// </summary>
     /// <param name="dTrain">The full training <see cref="DMatrix"/>.</param>
-    /// <param name="nFold">Number of folds. Must be ≥ 2.</param>
+    /// <param name="nFold">Number of folds. Must be between 2 and the number of rows, inclusive.</param>
     /// <param name="metrics">
     /// Evaluation metric(s) to record (e.g. <c>"rmse"</c>, <c>"auc"</c>).
-    /// When empty the metric implied by the objective is used.
+    /// When omitted or empty, the configured metric or the objective's default metric is used.
     /// </param>
     /// <param name="seed">Random seed used to shuffle the row indices before splitting.</param>
     /// <returns>
@@ -104,29 +103,26 @@ public abstract class XGBModelBase : IDisposable
         IEnumerable<string> metrics = null,
         int seed = 0)
     {
-        if (dTrain == null) throw new ArgumentNullException(nameof(dTrain));
-        if (nFold < 2) throw new ArgumentOutOfRangeException(nameof(nFold), "nFold must be >= 2.");
+        if (dTrain == null)
+        {
+            throw new ArgumentNullException(nameof(dTrain));
+        }
+
+        var rowCount = dTrain.GetRowCount();
+        if (nFold < 2 || (ulong)nFold > rowCount)
+        {
+            throw new ArgumentOutOfRangeException(nameof(nFold), "The fold count must be between 2 and the number of rows.");
+        }
 
         var nRounds = (int)m_parameters[ParameterNames.n_estimators];
-
-        // Build parameters, injecting any extra evaluation metrics.
         var parameters = new Dictionary<string, object>(m_parameters);
         parameters.Remove(ParameterNames.n_estimators);
 
-        var metricList = metrics?.ToList() ?? new List<string>();
-
-        // Determine row indices and split them into folds.
-        ThrowIfError(NativeMethods.XGDMatrixGetFloatInfo(
-            dTrain.Handle, Fields.label, out var nRows, out _));
-
-        var allIndices = Enumerable.Range(0, (int)nRows).ToArray();
+        var metricNames = metrics?.ToArray() ?? [];
+        var allIndices = Enumerable.Range(0, checked((int)rowCount)).ToArray();
         Shuffle(allIndices, seed);
         var folds = SplitIntoFolds(allIndices, nFold);
-
-        // Allocate per-fold boosters; keep references for native eval calls.
-        var foldBoosters = new Booster[nFold];
-        var trainDMats = new DMatrix[nFold];
-        var testDMats = new DMatrix[nFold];
+        var foldModels = new (Booster Booster, DMatrix Train, DMatrix Test)[nFold];
 
         try
         {
@@ -138,40 +134,28 @@ public abstract class XGBModelBase : IDisposable
                     .SelectMany(i => folds[i])
                     .ToArray();
 
-                trainDMats[f] = SliceDMatrix(dTrain, trainIdx);
-                testDMats[f] = SliceDMatrix(dTrain, testIdx);
+                ref var fold = ref foldModels[f];
+                fold.Train = dTrain.Slice(trainIdx);
+                fold.Test = dTrain.Slice(testIdx);
+                fold.Booster = new Booster(parameters, fold.Train);
 
-                var foldParams = new Dictionary<string, object>(parameters);
-                foreach (var metric in metricList)
+                foreach (var metric in metricNames)
                 {
-                    // XGBoost accepts repeated 'eval_metric' set calls.
-                    foldParams[ParameterNames.eval_metric] = metric;
+                    fold.Booster.SetParameter(ParameterNames.eval_metric, metric);
                 }
-
-                foldBoosters[f] = new Booster(foldParams, trainDMats[f]);
             }
 
             var results = new CvIterationResult[nRounds];
 
             for (var i = 0; i < nRounds; i++)
             {
-                // Collect metric values per fold.
                 var trainValues = new Dictionary<string, List<double>>();
                 var testValues = new Dictionary<string, List<double>>();
 
-                for (var f = 0; f < nFold; f++)
+                foreach (var fold in foldModels)
                 {
-                    foldBoosters[f].Update(trainDMats[f], i);
-
-                    // Evaluate on both train and test partitions.
-                    var dmats = new[] { trainDMats[f].Handle, testDMats[f].Handle };
-                    var evnames = new[] { "train", "test" };
-
-                    ThrowIfError(NativeMethods.XGBoosterEvalOneIter(
-                        foldBoosters[f].Handle, i, dmats, evnames, (ulong)dmats.Length,
-                        out var evalStrPtr));
-
-                    var evalStr = Marshal.PtrToStringAnsi(evalStrPtr);
+                    fold.Booster.Update(fold.Train, i);
+                    var evalStr = fold.Booster.Evaluate(fold.Train, fold.Test, i);
                     ParseEvalString(evalStr, trainValues, testValues);
                 }
 
@@ -182,20 +166,13 @@ public abstract class XGBModelBase : IDisposable
         }
         finally
         {
-            for (var f = 0; f < nFold; f++)
+            foreach (var fold in foldModels)
             {
-                foldBoosters[f]?.Dispose();
-                trainDMats[f]?.Dispose();
-                testDMats[f]?.Dispose();
+                fold.Booster?.Dispose();
+                fold.Train?.Dispose();
+                fold.Test?.Dispose();
             }
         }
-    }
-
-    static DMatrix SliceDMatrix(DMatrix src, int[] indices)
-    {
-        ThrowIfError(NativeMethods.XGDMatrixSliceDMatrix(
-            src.Handle, indices, (ulong)indices.Length, out var handle));
-        return DMatrix.FromHandle(handle);
     }
 
     static int[][] SplitIntoFolds(int[] indices, int nFold)
@@ -294,14 +271,6 @@ public abstract class XGBModelBase : IDisposable
         var (trainMean, trainStd) = Aggregate(trainValues);
         var (testMean, testStd) = Aggregate(testValues);
         return new CvIterationResult(iteration, trainMean, trainStd, testMean, testStd);
-    }
-
-    static void ThrowIfError(int output)
-    {
-        if (output != 0)
-        {
-            throw new DllFailException(NativeMethods.XGBGetLastError());
-        }
     }
 
     void DisposeManagedResources()

@@ -38,6 +38,9 @@ public static class NativeMethods
     public static extern int XGDMatrixFree(IntPtr handle);
 
     [DllImport(XGBoostNtvDllName)]
+    internal static extern int XGDMatrixNumRow(IntPtr handle, out ulong rowCount);
+
+    [DllImport(XGBoostNtvDllName)]
     public static extern int XGDMatrixGetFloatInfo(
         IntPtr handle, string field,
         out ulong len, out IntPtr result);

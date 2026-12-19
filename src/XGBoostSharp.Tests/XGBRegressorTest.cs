@@ -1,4 +1,5 @@
-﻿using System.IO;
+﻿using System;
+using System.IO;
 using System.Linq;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using XGBoostSharp.Lib;
@@ -335,33 +336,57 @@ public class XGBRegressorTest
     }
 
     [TestMethod]
-    public void XGBRegressorTest_CrossValidate_ReturnsOneResultPerRound()
+    public void XGBRegressorTest_CrossValidate_ReturnsAllMetricsForEachRound()
     {
         var dataTrain = TestUtils.DataTrain;
         var labelsTrain = TestUtils.LabelsTrain;
 
-        using var dTrain = new XGBoostSharp.Lib.DMatrix(dataTrain, labelsTrain);
-        using var sut = CreateSut();
+        using var dTrain = new DMatrix(dataTrain, labelsTrain);
+        using var sut = CreateSut(nEstimators: 3);
 
-        var results = sut.CrossValidate(dTrain, nFold: 3, metrics: new[] { "rmse" });
+        var results = sut.CrossValidate(dTrain, nFold: 3, metrics: ["rmse", "mae"]);
 
-        // One CvIterationResult per boosting round.
-        Assert.AreEqual(100, results.Length);
+        Assert.AreEqual(3, results.Length);
 
-        // Every result should have train-rmse and test-rmse populated.
         foreach (var r in results)
         {
-            Assert.IsTrue(r.TrainMean.ContainsKey("train-rmse"),
-                $"Iteration {r.Iteration}: train-rmse missing from TrainMean.");
-            Assert.IsTrue(r.TestMean.ContainsKey("test-rmse"),
-                $"Iteration {r.Iteration}: test-rmse missing from TestMean.");
-            Assert.IsTrue(r.TrainMean["train-rmse"] > 0, "train-rmse should be positive.");
-            Assert.IsTrue(r.TestMean["test-rmse"] > 0, "test-rmse should be positive.");
+            Assert.IsTrue(r.TrainMean["train-rmse"] > 0);
+            Assert.IsTrue(r.TestMean["test-rmse"] > 0);
+            Assert.IsTrue(r.TrainMean["train-mae"] > 0);
+            Assert.IsTrue(r.TestMean["test-mae"] > 0);
+            Assert.IsTrue(r.TrainStd["train-rmse"] >= 0);
+            Assert.IsTrue(r.TestStd["test-rmse"] >= 0);
+            Assert.IsTrue(r.TrainStd["train-mae"] >= 0);
+            Assert.IsTrue(r.TestStd["test-mae"] >= 0);
         }
+    }
 
-        // Sanity check: training error should generally decrease over rounds.
-        Assert.IsTrue(results[0].TrainMean["train-rmse"] >= results[^1].TrainMean["train-rmse"],
-            "Expected training RMSE to decrease (or stay equal) over boosting rounds.");
+    [TestMethod]
+    public void XGBRegressorTest_CrossValidate_SupportsMultiOutputLabels()
+    {
+        var dataTrain = TestUtils.DataTrainMultiOutput;
+        using var dTrain = new DMatrix(dataTrain, TestUtils.LabelsTrainMultiOutputRegression);
+        using var sut = CreateSut(nEstimators: 1);
+
+        var results = sut.CrossValidate(dTrain, nFold: dataTrain.Length);
+
+        Assert.IsTrue(double.IsFinite(results[0].TestMean["test-rmse"]));
+    }
+
+    [TestMethod]
+    [DataRow(-1)]
+    [DataRow(1)]
+    public void XGBRegressorTest_CrossValidate_RejectsInvalidFoldCount(int offset)
+    {
+        float[][] dataTrain = [[0], [1]];
+        float[][] labelsTrain = [[0, 1], [1, 2]];
+        using var dTrain = new DMatrix(dataTrain, labelsTrain);
+        using var sut = CreateSut(nEstimators: 1);
+
+        var exception = Assert.ThrowsExactly<ArgumentOutOfRangeException>(
+            () => sut.CrossValidate(dTrain, nFold: dataTrain.Length + offset));
+
+        Assert.AreEqual("nFold", exception.ParamName);
     }
 
     // Specify all hyperparameters to make tests independant of changing

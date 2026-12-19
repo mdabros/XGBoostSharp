@@ -127,12 +127,18 @@ public class DMatrix : IDisposable
         return new DMatrix(new SafeDMatrixHandle(handle));
     }
 
-    /// <summary>
-    /// Wraps a raw DMatrix handle returned by a native call (e.g. XGDMatrixSliceDMatrix)
-    /// in a managed <see cref="DMatrix"/> that owns and disposes the handle.
-    /// </summary>
-    internal static DMatrix FromHandle(IntPtr handle) =>
-        new(new SafeDMatrixHandle(handle));
+    internal ulong GetRowCount()
+    {
+        ThrowIfError(NativeMethods.XGDMatrixNumRow(Handle, out var rowCount));
+        return rowCount;
+    }
+
+    internal DMatrix Slice(int[] indices)
+    {
+        ThrowIfError(NativeMethods.XGDMatrixSliceDMatrix(
+            Handle, indices, (ulong)indices.Length, out var handle));
+        return new DMatrix(new SafeDMatrixHandle(handle));
+    }
 
     DMatrix(SafeDMatrixHandle handle)
     {
