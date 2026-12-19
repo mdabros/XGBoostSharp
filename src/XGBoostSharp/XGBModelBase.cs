@@ -85,6 +85,11 @@ public abstract class XGBModelBase : IDisposable
     /// <summary>
     /// Performs k-fold cross-validation using the current model parameters.
     /// </summary>
+    /// <remarks>
+    /// Rows are shuffled and split without stratification or grouping. Each fold trains
+    /// a separate model; this method does not fit or replace the current model.
+    /// If a metric is undefined on any fold, its mean and standard deviation are NaN.
+    /// </remarks>
     /// <param name="dTrain">The full training <see cref="DMatrix"/>.</param>
     /// <param name="nFold">Number of folds. Must be between 2 and the number of rows, inclusive.</param>
     /// <param name="metrics">
@@ -216,16 +221,13 @@ public abstract class XGBModelBase : IDisposable
         foreach (var part in parts.Skip(1))   // Skip the "[iter]" token.
         {
             var colonIdx = part.LastIndexOf(':');
-            if (colonIdx < 0) continue;
+            if (colonIdx < 0)
+            {
+                throw new FormatException($"Invalid XGBoost evaluation entry: '{part}'.");
+            }
 
             var key = part.Substring(0, colonIdx).Trim();
-            var valueStr = part.Substring(colonIdx + 1).Trim();
-
-            if (!double.TryParse(valueStr, NumberStyles.Float,
-                    CultureInfo.InvariantCulture, out var value))
-            {
-                continue;
-            }
+            var value = ParseMetricValue(part.Substring(colonIdx + 1).Trim());
 
             if (key.StartsWith("train-", StringComparison.Ordinal))
             {
@@ -237,6 +239,15 @@ public abstract class XGBModelBase : IDisposable
             }
         }
     }
+
+    static double ParseMetricValue(string value) => value.ToLowerInvariant() switch
+    {
+        // XGBoost formats these with the platform's C++ runtime.
+        "nan" or "-nan" or "nan(ind)" or "-nan(ind)" => double.NaN,
+        "inf" or "+inf" => double.PositiveInfinity,
+        "-inf" => double.NegativeInfinity,
+        _ => double.Parse(value, NumberStyles.Float, CultureInfo.InvariantCulture),
+    };
 
     static void AccumulateValue(Dictionary<string, List<double>> dict, string key, double value)
     {

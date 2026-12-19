@@ -125,11 +125,11 @@ public static class NativeMethods
         out IntPtr out_scores);
 
     [DllImport(XGBoostNtvDllName)]
-    public static extern int XGDMatrixSliceDMatrix(
+    internal static extern int XGDMatrixSliceDMatrix(
         IntPtr handle, int[] idxset, ulong len, out IntPtr ret);
 
     [DllImport(XGBoostNtvDllName)]
-    public static extern int XGBoosterEvalOneIter(
+    internal static extern int XGBoosterEvalOneIter(
         IntPtr handle, int iter,
         IntPtr[] dmats, string[] evnames, ulong len,
         out IntPtr out_str);

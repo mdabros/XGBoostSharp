@@ -362,6 +362,21 @@ public class XGBRegressorTest
     }
 
     [TestMethod]
+    public void XGBRegressorTest_CrossValidate_AggregatesFoldMetrics()
+    {
+        float[][] data = [[0], [1], [2]];
+        using var dTrain = new DMatrix(data, [1.5f, 2.5f, 3.5f]);
+        using var sut = new XGBRegressor(nEstimators: 1, learningRate: 0, nThread: 1, baseScore: 0.5f);
+
+        var result = sut.CrossValidate(dTrain, nFold: 3).Single();
+
+        // Each fold holds out one row, so the validation errors are 1, 2, and 3.
+        Assert.AreEqual(0, result.Iteration);
+        Assert.AreEqual(2.0, result.TestMean["test-rmse"], 1e-6);
+        Assert.AreEqual(Math.Sqrt(2.0 / 3), result.TestStd["test-rmse"], 1e-6);
+    }
+
+    [TestMethod]
     public void XGBRegressorTest_CrossValidate_SupportsMultiOutputLabels()
     {
         var dataTrain = TestUtils.DataTrainMultiOutput;
