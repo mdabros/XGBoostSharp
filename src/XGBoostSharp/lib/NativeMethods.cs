@@ -38,6 +38,9 @@ public static class NativeMethods
     public static extern int XGDMatrixFree(IntPtr handle);
 
     [DllImport(XGBoostNtvDllName)]
+    internal static extern int XGDMatrixNumRow(IntPtr handle, out ulong rowCount);
+
+    [DllImport(XGBoostNtvDllName)]
     public static extern int XGDMatrixGetFloatInfo(
         IntPtr handle, string field,
         out ulong len, out IntPtr result);
@@ -120,4 +123,14 @@ public static class NativeMethods
         out ulong out_dim,
         out IntPtr out_shape,
         out IntPtr out_scores);
+
+    [DllImport(XGBoostNtvDllName)]
+    internal static extern int XGDMatrixSliceDMatrix(
+        IntPtr handle, int[] idxset, ulong len, out IntPtr ret);
+
+    [DllImport(XGBoostNtvDllName)]
+    internal static extern int XGBoosterEvalOneIter(
+        IntPtr handle, int iter,
+        IntPtr[] dmats, string[] evnames, ulong len,
+        out IntPtr out_str);
 }

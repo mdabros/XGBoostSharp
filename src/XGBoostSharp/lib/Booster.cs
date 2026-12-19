@@ -62,6 +62,13 @@ public class Booster : IDisposable
     public void Update(DMatrix train, int iteration) =>
         ThrowIfError(NativeMethods.XGBoosterUpdateOneIter(Handle, iteration, train.Handle));
 
+    internal string Evaluate(DMatrix train, DMatrix test, int iteration)
+    {
+        ThrowIfError(NativeMethods.XGBoosterEvalOneIter(
+            Handle, iteration, [train.Handle, test.Handle], ["train", "test"], 2, out var result));
+        return Marshal.PtrToStringAnsi(result);
+    }
+
     public float[] Predict(DMatrix test)
     {
         ThrowIfError(NativeMethods.XGBoosterPredict(Handle, test.Handle, NormalPrediction, 0, 0,

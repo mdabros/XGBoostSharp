@@ -53,6 +53,20 @@ regressor.SaveModelToFile(modelFileName)
 var loadedRegressor = XGBRegressor.LoadFromFile(modelFileName);
 ```
 
+## Cross-validation
+
+Use `CrossValidate` on a classifier or regressor to get train and validation metric means
+and standard deviations for each boosting round. It uses the model's parameters and
+`nEstimators` without fitting or replacing the model itself.
+
+```csharp
+using var regressor = new XGBRegressor(nEstimators: 100);
+using var dtrain = new DMatrix(dataTrain, labelsTrain);
+
+var history = regressor.CrossValidate(dtrain, nFold: 5, metrics: ["rmse", "mae"], seed: 42);
+var finalValidationRmse = history[^1].TestMean["test-rmse"];
+```
+
 ## DMatrix
 ```csharp
 // Create from a 2D float array.

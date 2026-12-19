@@ -22,6 +22,20 @@ public class XGBClassifierTest
     }
 
     [TestMethod]
+    public void XGBClassifierTest_CrossValidate_PreservesUndefinedAuc()
+    {
+        float[][] data = [[0], [1], [2], [3]];
+        using var dTrain = new DMatrix(data, [0f, 0f, 0f, 1f]);
+        using var sut = new XGBClassifier(nEstimators: 1, nThread: 1);
+
+        var result = sut.CrossValidate(dTrain, nFold: 2, metrics: ["auc", "logloss"]).Single();
+
+        Assert.IsTrue(double.IsNaN(result.TestMean["test-auc"]));
+        Assert.IsTrue(double.IsNaN(result.TestStd["test-auc"]));
+        Assert.IsTrue(double.IsFinite(result.TestMean["test-logloss"]));
+    }
+
+    [TestMethod]
     public void XGBClassifierTest_Predict()
     {
         var dataTrain = TestUtils.DataTrain;

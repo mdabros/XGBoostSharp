@@ -127,6 +127,19 @@ public class DMatrix : IDisposable
         return new DMatrix(new SafeDMatrixHandle(handle));
     }
 
+    internal ulong GetRowCount()
+    {
+        ThrowIfError(NativeMethods.XGDMatrixNumRow(Handle, out var rowCount));
+        return rowCount;
+    }
+
+    internal DMatrix Slice(int[] indices)
+    {
+        ThrowIfError(NativeMethods.XGDMatrixSliceDMatrix(
+            Handle, indices, (ulong)indices.Length, out var handle));
+        return new DMatrix(new SafeDMatrixHandle(handle));
+    }
+
     DMatrix(SafeDMatrixHandle handle)
     {
         m_safeDMatrixHandle = handle;
