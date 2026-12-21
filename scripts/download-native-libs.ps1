@@ -2,19 +2,25 @@
 .SYNOPSIS
     Downloads native XGBoost libraries from Python wheels
 .DESCRIPTION
-    This script downloads XGBoost Python wheels from PyPI and extracts
-    the native libraries for linux-x64, osx-x64, and win-x64 platforms.
+    Downloads XGBoost Python wheels from PyPI or an explicitly pinned upstream
+    release build and extracts native libraries for the supported platforms.
 .PARAMETER XGBoostVersion
-    The XGBoost version to download (e.g., "3.2.0")
+    The XGBoost version to download (3.5.0 or later)
+.PARAMETER ReleaseBuildCommit
+    The full upstream release commit SHA, used to select release-build wheels instead of PyPI.
 .PARAMETER OutputDir
     The output directory where native libraries will be extracted (default: ./native)
 .EXAMPLE
-    .\download-native-libs.ps1 -XGBoostVersion "3.2.0"
+    .\download-native-libs.ps1 -XGBoostVersion "3.5.0" -ReleaseBuildCommit "e7af83f73036892b4f82b08f73efe06b3904e392"
 #>
 
 param(
     [Parameter(Mandatory=$true)]
     [string]$XGBoostVersion,
+
+    [Parameter(Mandatory=$false)]
+    [ValidatePattern('^[0-9a-fA-F]{40}$')]
+    [string]$ReleaseBuildCommit,
 
     [Parameter(Mandatory=$false)]
     [string]$OutputDir = "native",
@@ -24,6 +30,10 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+
+if ([version]$XGBoostVersion -lt [version]"3.5") {
+    throw "This script requires XGBoost 3.5.0 or later."
+}
 
 # Ensure we're in the repository root
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -104,90 +114,6 @@ function Download-FileWithProgress {
     }
 }
 
-# Function to download libomp.dylib from a Homebrew bottle on ghcr.io
-function Download-LibompFromHomebrew {
-    param(
-        [string]$Bottle,
-        [string]$DestinationPath,
-        [string]$TempDir,
-        [int]$MaxRetries = 3,
-        [int]$RetryDelaySeconds = 5
-    )
-
-    Write-Host "Fetching libomp bottle info from Homebrew..."
-    $brewInfo = Invoke-RestMethod "https://formulae.brew.sh/api/formula/libomp.json" -UseBasicParsing
-    $libompVersion = $brewInfo.versions.stable
-    $bottleInfo = $brewInfo.bottle.stable.files.$Bottle
-
-    if (-not $bottleInfo) {
-        Write-Warning "No Homebrew bottle found for libomp/$Bottle"
-        return $false
-    }
-
-    $sha256 = $bottleInfo.sha256
-    $blobUrl = "https://ghcr.io/v2/homebrew/core/libomp/blobs/sha256:$sha256"
-    Write-Host "Downloading libomp $libompVersion ($Bottle) from Homebrew..."
-
-    # Get anonymous token for ghcr.io
-    $tokenResp = Invoke-RestMethod "https://ghcr.io/token?scope=repository:homebrew/core/libomp:pull&service=ghcr.io" -UseBasicParsing
-    $token = $tokenResp.token
-
-    $tarPath = Join-Path $TempDir "libomp-$Bottle.tar.gz"
-    $extractDir = Join-Path $TempDir "libomp-$Bottle"
-
-    for ($attempt = 1; $attempt -le $MaxRetries; $attempt++) {
-        $originalProgressPreference = $ProgressPreference
-        try {
-            if (Test-Path $tarPath) { Remove-Item $tarPath -Force }
-
-            $ProgressPreference = 'SilentlyContinue'
-            Invoke-WebRequest -Uri $blobUrl -OutFile $tarPath -UseBasicParsing -Headers @{
-                'Authorization' = "Bearer $token"
-                'Accept'        = 'application/octet-stream'
-                'User-Agent'    = 'PowerShell/XGBoostSharp Native Library Downloader'
-            }
-            Write-Host "Download completed successfully"
-            break
-        }
-        catch {
-            if (Test-Path $tarPath) { Remove-Item $tarPath -Force -ErrorAction SilentlyContinue }
-
-            if ($attempt -lt $MaxRetries) {
-                Write-Warning "Download attempt $attempt of $MaxRetries failed: $_"
-                Write-Host "Retrying in $RetryDelaySeconds seconds..."
-                Start-Sleep -Seconds $RetryDelaySeconds
-            }
-            else {
-                Write-Warning "Failed to download libomp bottle after $MaxRetries attempts: $_"
-                return $false
-            }
-        }
-        finally {
-            $ProgressPreference = $originalProgressPreference
-        }
-    }
-
-    # Extract bottle tarball (tar is available on Windows 10+)
-    Write-Host "Extracting libomp bottle..."
-    New-Item -ItemType Directory -Path $extractDir -Force | Out-Null
-    tar -xzf $tarPath -C $extractDir
-
-    # Find libomp.dylib inside the extracted bottle (path: libomp/<version>/lib/libomp.dylib)
-    $dylib = Get-ChildItem -Path $extractDir -Recurse -Filter "libomp.dylib" | Select-Object -First 1
-    if (-not $dylib) {
-        Write-Warning "libomp.dylib not found inside extracted bottle"
-        return $false
-    }
-
-    if (-not (Test-Path $DestinationPath)) {
-        New-Item -ItemType Directory -Path $DestinationPath -Force | Out-Null
-    }
-
-    $destFile = Join-Path $DestinationPath "libomp.dylib"
-    Write-Host "Copying $($dylib.FullName) to $destFile"
-    Copy-Item -Path $dylib.FullName -Destination $destFile -Force
-    return $true
-}
 # Main script
 Write-Host "=== XGBoost Native Library Downloader ===" -ForegroundColor Cyan
 Write-Host "XGBoost Version: $XGBoostVersion"
@@ -196,20 +122,34 @@ Write-Host ""
 
 # Create temp directory
 if (Test-Path $TempDir) {
-    Write-Host "Cleaning existing temp directory..."
-    Remove-Item -Path $TempDir -Recurse -Force
+    throw "Temporary directory already exists: $TempDir. Specify a new path with -TempDir."
 }
-New-Item -ItemType Directory -Path $TempDir -Force | Out-Null
+New-Item -ItemType Directory -Path $TempDir | Out-Null
 
-# Try to get wheel URLs from PyPI API
-Write-Host "Fetching wheel information from PyPI..."
 try {
-    $pypiUrl = "https://pypi.org/pypi/xgboost/$XGBoostVersion/json"
-    $pypiResponse = Invoke-RestMethod -Uri $pypiUrl -UseBasicParsing
-    $wheels = $pypiResponse.urls | Where-Object { $_.packagetype -eq "bdist_wheel" }
+    if ($ReleaseBuildCommit) {
+        $bucketUrl = "https://s3-us-west-2.amazonaws.com/xgboost-nightly-builds"
+        $prefix = "release_$XGBoostVersion/$ReleaseBuildCommit/"
+        Write-Host "Fetching release-build wheels from $prefix..."
+        $listing = Invoke-RestMethod -Uri "${bucketUrl}/?list-type=2&prefix=$prefix" -UseBasicParsing
+        if ($listing.ListBucketResult.IsTruncated -eq 'true') {
+            throw "Release-build listing is truncated."
+        }
+        $wheels = @($listing.ListBucketResult.Contents | Where-Object {
+            $_.Key -like "${prefix}xgboost-$XGBoostVersion-*.whl"
+        } | ForEach-Object {
+            [PSCustomObject]@{ filename = ($_.Key -split '/')[-1]; url = "$bucketUrl/$($_.Key)" }
+        })
+    }
+    else {
+        Write-Host "Fetching wheel information from PyPI..."
+        $pypiUrl = "https://pypi.org/pypi/xgboost/$XGBoostVersion/json"
+        $pypiResponse = Invoke-RestMethod -Uri $pypiUrl -UseBasicParsing
+        $wheels = $pypiResponse.urls | Where-Object { $_.packagetype -eq "bdist_wheel" }
+    }
 }
 catch {
-    Write-Error "Failed to fetch wheel information from PyPI: $_"
+    Write-Error "Failed to fetch wheel information: $_"
     exit 1
 }
 
@@ -225,14 +165,12 @@ $platforms = @(
         Name = "osx-x64"
         WheelPattern = "*macosx*x86_64.whl"
         LibraryPatterns = @("libxgboost.dylib")
-        LibompBottle   = "sonoma"
         OutputSubDir = "osx-x64"
     },
     @{
         Name = "osx-arm64"
         WheelPattern = "*macosx*arm64.whl"
         LibraryPatterns = @("libxgboost.dylib")
-        LibompBottle   = "arm64_sonoma"
         OutputSubDir = "osx-arm64"
     },
     @{
@@ -250,7 +188,7 @@ foreach ($platform in $platforms) {
     Write-Host ""
     Write-Host "=== Processing $($platform.Name) ===" -ForegroundColor Yellow
 
-    # Find matching wheel from PyPI
+    # Find a wheel for this platform
     $matchingWheel = $wheels | Where-Object { $_.filename -like $platform.WheelPattern } | Select-Object -First 1
 
     if (-not $matchingWheel) {
@@ -297,16 +235,6 @@ foreach ($platform in $platforms) {
             if ($pattern -eq $platform.LibraryPatterns[0]) {
                 $allCopied = $false
             }
-        }
-    }
-
-    # Download libomp from Homebrew if this platform specifies a bottle
-    if ($platform.LibompBottle -and $allCopied) {
-        Write-Host "Downloading libomp from Homebrew for $($platform.Name)..."
-        $libompOk = Download-LibompFromHomebrew -Bottle $platform.LibompBottle -DestinationPath $outputPath -TempDir $TempDir
-        if (-not $libompOk) {
-            Write-Warning "Failed to download libomp for $($platform.Name)"
-            $allCopied = $false
         }
     }
 
