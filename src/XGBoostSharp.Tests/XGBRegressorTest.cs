@@ -42,7 +42,7 @@ public class XGBRegressorTest
     {
         var missingModel = Path.Combine(Path.GetTempPath(), $"xgboost-{Guid.NewGuid():N}.json");
 
-        var exception = Assert.Throws<Exception>(() => XGBRegressor.LoadFromFile(missingModel));
+        var exception = Assert.ThrowsExactly<XGBoostException>(() => XGBRegressor.LoadFromFile(missingModel));
 
         Assert.Contains(Path.GetFileName(missingModel), exception.Message);
     }
@@ -56,7 +56,7 @@ public class XGBRegressorTest
 
         sut.SetParameter("objective", "unknown-objective");
 
-        var exception = Assert.Throws<Exception>(() => sut.Fit(TestUtils.DataTrain, TestUtils.LabelsTrain));
+        var exception = Assert.ThrowsExactly<XGBoostException>(() => sut.Fit(TestUtils.DataTrain, TestUtils.LabelsTrain));
 
         Assert.Contains("unknown-objective", exception.Message);
         TestUtils.AssertAreEqual(expected, sut.Predict(TestUtils.DataTest));

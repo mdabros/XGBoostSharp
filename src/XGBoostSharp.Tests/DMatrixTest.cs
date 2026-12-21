@@ -11,6 +11,25 @@ public class DMatrixTest
     readonly float[] m_labelsTrain = [1];
 
     [TestMethod]
+    public void DMatrix_GetLabelAfterDisposal_ThrowsObjectDisposedException()
+    {
+        var matrix = new DMatrix(m_dataTrain, m_labelsTrain);
+        matrix.Dispose();
+
+        Assert.ThrowsExactly<ObjectDisposedException>(() => _ = matrix.Label);
+    }
+
+    [TestMethod]
+    public void Booster_UpdateAfterDisposal_ThrowsObjectDisposedException()
+    {
+        using var matrix = new DMatrix(m_dataTrain, m_labelsTrain);
+        var booster = new Booster(matrix);
+        booster.Dispose();
+
+        Assert.ThrowsExactly<ObjectDisposedException>(() => booster.Update(matrix, 0));
+    }
+
+    [TestMethod]
     public void DMatrix_RejectsFlatBufferWithMismatchedDimensions()
     {
         var exception = Assert.ThrowsExactly<ArgumentException>(() => new DMatrix([1f, 2f, 3f], 1, 2));
@@ -47,9 +66,9 @@ public class DMatrixTest
     [TestMethod]
     public void DMatrix_SetFeatureNames()
     {
-        string[] featureNames = ["f1", "f2", "f3", "f4"];
+        string[] featureNames = ["f1", "caf\u00e9", "\u6771\u4eac", "\U0001F331"];
 
-        var sut = new DMatrix(m_dataTrain, m_labelsTrain);
+        using var sut = new DMatrix(m_dataTrain, m_labelsTrain);
         sut.SetFeatureNames(featureNames);
 
         var featureNamesFromDMatrix = sut.GetFeatureNames();
