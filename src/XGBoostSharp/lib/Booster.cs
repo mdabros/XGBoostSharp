@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Text.Json;
 using static XGBoostSharp.Lib.ParameterNames;
 
@@ -11,8 +12,6 @@ namespace XGBoostSharp.Lib;
 public class Booster : IDisposable
 {
     readonly SafeBoosterHandle m_safeBoosterHandle;
-    const int NormalPrediction = 0;  // optionMask value for XGBoosterPredict
-    int m_numClass = 1;
 
     public IntPtr Handle => m_safeBoosterHandle.DangerousGetHandle();
 
@@ -50,7 +49,7 @@ public class Booster : IDisposable
 
     public byte[] SaveRaw(string rawFormat = ModelFormat.Ubj)
     {
-        var jsonConfig = JsonSerializer.SerializeToUtf8Bytes(new { format = rawFormat });
+        var jsonConfig = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new { format = rawFormat }) + '\0');
         ThrowIfError(NativeMethods.XGBoosterSaveModelToBuffer(Handle,
             jsonConfig, out var outLen, out var outDptr));
 
@@ -71,9 +70,16 @@ public class Booster : IDisposable
 
     public float[] Predict(DMatrix test)
     {
-        ThrowIfError(NativeMethods.XGBoosterPredict(Handle, test.Handle, NormalPrediction, 0, 0,
-            out var predsLen, out var predsPtr));
-        return GetPredictionsArray(predsPtr, predsLen);
+        if (test == null)
+        {
+            throw new ArgumentNullException(nameof(test));
+        }
+
+        var configBytes = Encoding.UTF8.GetBytes(
+            """{"type":0,"training":false,"iteration_begin":0,"iteration_end":0,"strict_shape":false}""" + '\0');
+        ThrowIfError(NativeMethods.XGBoosterPredictFromDMatrix(
+            Handle, test.Handle, configBytes, out var shapePtr, out var dims, out var predsPtr));
+        return CopyPredictions(predsPtr, shapePtr, dims, out _);
     }
 
     public Array Predict(
@@ -127,7 +133,7 @@ public class Booster : IDisposable
 
         if (predLeaf) AssignType(PredictionType.TypePredLeaf);
 
-        var configBytes = JsonSerializer.SerializeToUtf8Bytes(args);
+        var configBytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(args) + '\0');
 
         ThrowIfError(NativeMethods.XGBoosterPredictFromDMatrix(
             Handle, data.Handle, configBytes, out var shapePtr, out var dims, out var predsPtr));
@@ -135,9 +141,9 @@ public class Booster : IDisposable
         return ProcessPredictions(predsPtr, shapePtr, dims);
     }
 
-    static Array ProcessPredictions(IntPtr predsPtr, IntPtr shapePtr, ulong dims)
+    static float[] CopyPredictions(IntPtr predsPtr, IntPtr shapePtr, ulong dims, out long[] shape)
     {
-        var shape = new long[dims];
+        shape = new long[dims];
         Marshal.Copy(shapePtr, shape, 0, (int)dims);
 
         var length = shape.Aggregate(1L, (acc, val) => acc * val);
@@ -148,9 +154,12 @@ public class Booster : IDisposable
                 "The length of the predictions array exceeds the maximum allowed size.");
         }
 
-        var predictions = new float[length];
-        Marshal.Copy(predsPtr, predictions, 0, (int)length);
+        return GetPredictionsArray(predsPtr, (ulong)length);
+    }
 
+    static Array ProcessPredictions(IntPtr predsPtr, IntPtr shapePtr, ulong dims)
+    {
+        var predictions = CopyPredictions(predsPtr, shapePtr, dims, out var shape);
         /*
          * The prediction response can be anything from a 1D float array to a 4D array.
          * It all depends on the options you pass.
@@ -200,8 +209,19 @@ public class Booster : IDisposable
     {
         var nfi = new NumberFormatInfo { NumberDecimalSeparator = "." };
 
+        // XGBoost 3.5 validates num_class when the multiclass objective is set.
+        if (parameters.TryGetValue(num_class, out var numClass))
+        {
+            SetParameter(num_class, ((int)numClass).ToString());
+        }
+
         foreach (var kvp in parameters)
         {
+            if (kvp.Key == num_class)
+            {
+                continue;
+            }
+
             var valueAsString = kvp.Value switch
             {
                 int intValue => intValue.ToString(),
@@ -212,12 +232,6 @@ public class Booster : IDisposable
             };
 
             SetParameter(kvp.Key, valueAsString);
-        }
-
-        if (parameters.TryGetValue(num_class, out var value))
-        {
-            m_numClass = (int)value;
-            SetParameter(num_class, m_numClass.ToString());
         }
     }
 
@@ -247,8 +261,8 @@ public class Booster : IDisposable
     public string[] DumpModelEx(string fmap, int with_stats)
     {
         ThrowIfError(NativeMethods.XGBoosterDumpModel(Handle, fmap, with_stats, out var length, out var treePtr));
-        var trees = new string[length];
-        for (var i = 0; i < length; i++)
+        var trees = new string[checked((int)length)];
+        for (var i = 0; i < trees.Length; i++)
         {
             var ipt1 = Marshal.ReadIntPtr(treePtr, i * IntPtr.Size);
             trees[i] = $"booster[{i}]\n{Marshal.PtrToStringAnsi(ipt1)}";
