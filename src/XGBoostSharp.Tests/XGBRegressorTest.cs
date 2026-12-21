@@ -48,6 +48,15 @@ public class XGBRegressorTest
     }
 
     [TestMethod]
+    public void XGBRegressorTest_FitAfterDisposal_ThrowsObjectDisposedException()
+    {
+        var sut = CreateSut();
+        sut.Dispose();
+
+        Assert.ThrowsExactly<ObjectDisposedException>(() => sut.Fit(TestUtils.DataTrain, TestUtils.LabelsTrain));
+    }
+
+    [TestMethod]
     public void XGBRegressorTest_FailedRefit_PreservesPreviousModel()
     {
         using var sut = CreateSut();

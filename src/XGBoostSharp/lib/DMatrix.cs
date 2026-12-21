@@ -92,19 +92,7 @@ public class DMatrix : IDisposable
 
         if (labels != null)
         {
-            var initialized = false;
-            try
-            {
-                SetFloatInfo(Fields.label, labels);
-                initialized = true;
-            }
-            finally
-            {
-                if (!initialized)
-                {
-                    SafeHandle.Dispose();
-                }
-            }
+            Initialize(SafeHandle, _ => SetFloatInfo(Fields.label, labels));
         }
     }
 
@@ -223,15 +211,19 @@ public class DMatrix : IDisposable
         }
 
         var width = data[0].Length;
-        var result = new float[checked(data.Length * width)];
-        for (var i = 0; i < data.Length; i++)
+        for (var i = 1; i < data.Length; i++)
         {
             var row = data[i];
             if (row == null || row.Length != width)
             {
                 throw new ArgumentException("All rows must be non-null and have the same length.", parameterName);
             }
-            Array.Copy(row, 0, result, i * width, width);
+        }
+
+        var result = new float[checked(data.Length * width)];
+        for (var i = 0; i < data.Length; i++)
+        {
+            Array.Copy(data[i], 0, result, i * width, width);
         }
         return (result, (ulong)data.LongLength, (ulong)width);
     }

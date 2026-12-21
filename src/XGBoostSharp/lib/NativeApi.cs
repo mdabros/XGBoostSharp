@@ -14,6 +14,21 @@ static class NativeApi
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
     };
 
+    internal static T Initialize<T>(T resource, Action<T> initialize) where T : IDisposable
+    {
+        var initialized = false;
+        try
+        {
+            initialize(resource);
+            initialized = true;
+            return resource;
+        }
+        finally
+        {
+            if (!initialized) resource.Dispose();
+        }
+    }
+
     internal static void ThrowIfError(int status)
     {
         if (status != 0)

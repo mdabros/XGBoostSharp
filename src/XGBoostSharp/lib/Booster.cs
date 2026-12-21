@@ -14,19 +14,7 @@ public class Booster : IDisposable
     public Booster(IDictionary<string, object> parameters, DMatrix train)
         : this(train)
     {
-        var initialized = false;
-        try
-        {
-            SetParameters(parameters);
-            initialized = true;
-        }
-        finally
-        {
-            if (!initialized)
-            {
-                m_safeBoosterHandle.Dispose();
-            }
-        }
+        Initialize(m_safeBoosterHandle, _ => SetParameters(parameters));
     }
 
     public Booster(DMatrix train)
@@ -49,20 +37,8 @@ public class Booster : IDisposable
     public Booster(string fileName)
     {
         ThrowIfError(NativeMethods.XGBoosterCreate(null, 0, out var handle));
-        m_safeBoosterHandle = handle;
-        var loaded = false;
-        try
-        {
-            ThrowIfError(NativeMethods.XGBoosterLoadModel(m_safeBoosterHandle, Utf8(fileName)));
-            loaded = true;
-        }
-        finally
-        {
-            if (!loaded)
-            {
-                m_safeBoosterHandle.Dispose();
-            }
-        }
+        m_safeBoosterHandle = Initialize(handle, booster =>
+            ThrowIfError(NativeMethods.XGBoosterLoadModel(booster, Utf8(fileName))));
     }
 
     public Booster(byte[] bytes)
@@ -70,20 +46,8 @@ public class Booster : IDisposable
         if (bytes == null) throw new ArgumentNullException(nameof(bytes));
         if (bytes.Length == 0) throw new ArgumentException("Model data cannot be empty.", nameof(bytes));
         ThrowIfError(NativeMethods.XGBoosterCreate(null, 0, out var boosterHandle));
-        m_safeBoosterHandle = boosterHandle;
-        var loaded = false;
-        try
-        {
-            ThrowIfError(NativeMethods.XGBoosterLoadModelFromBuffer(m_safeBoosterHandle, bytes, (ulong)bytes.Length));
-            loaded = true;
-        }
-        finally
-        {
-            if (!loaded)
-            {
-                m_safeBoosterHandle.Dispose();
-            }
-        }
+        m_safeBoosterHandle = Initialize(boosterHandle, booster =>
+            ThrowIfError(NativeMethods.XGBoosterLoadModelFromBuffer(booster, bytes, (ulong)bytes.Length)));
     }
 
     public byte[] SaveRaw(string rawFormat = ModelFormat.Ubj)

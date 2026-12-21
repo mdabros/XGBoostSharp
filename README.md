@@ -102,7 +102,8 @@ Console.WriteLine(XGBoostRuntime.BuildInfo.Json);
 
 **Breaking change:** Native bindings and handles are internal. Use `Booster` and `DMatrix`
 instead of `NativeMethods`, raw handles, or `Booster.GetPredictionsArray`. Native errors
-raise `XGBoostException`. Do not dispose a model or matrix while an operation is in progress.
+raise `XGBoostException`. Calling `Fit` on a disposed estimator throws `ObjectDisposedException`.
+Do not dispose a model or matrix while an operation is in progress.
 
 ## Installation
 

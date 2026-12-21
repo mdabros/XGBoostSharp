@@ -46,6 +46,17 @@ public class DMatrixTest
     }
 
     [TestMethod]
+    public void DMatrix_RejectsMalformedRowsBeforeCalculatingBufferSize()
+    {
+        var data = new float[65536][];
+        data[0] = new float[32768];
+
+        var exception = Assert.ThrowsExactly<ArgumentException>(() => new DMatrix(data));
+
+        Assert.AreEqual("data", exception.ParamName);
+    }
+
+    [TestMethod]
     public void DMatrix_RejectsMultiOutputLabelsWithoutOneRowPerSample()
     {
         var exception = Assert.ThrowsExactly<ArgumentException>(() => new DMatrix([[1f], [2f]], [[0f, 1f]]));
