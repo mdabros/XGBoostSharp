@@ -26,8 +26,11 @@ public static class NativeMethods
     // See https://learn.microsoft.com/en-us/dotnet/standard/native-interop/native-library-loading.
     const string XGBoostNtvDllName = "xgboost";
 
-    [DllImport(XGBoostNtvDllName)]
-    public static extern string XGBGetLastError();
+    [DllImport(XGBoostNtvDllName, EntryPoint = nameof(XGBGetLastError))]
+    static extern IntPtr GetLastErrorPointer();
+
+    /// <summary>Copies the last error message from XGBoost-owned storage.</summary>
+    public static string XGBGetLastError() => Marshal.PtrToStringAnsi(GetLastErrorPointer());
 
     [DllImport(XGBoostNtvDllName)]
     public static extern int XGDMatrixCreateFromMat(
@@ -90,8 +93,16 @@ public static class NativeMethods
         IntPtr bHandle, string fileName);
 
     [DllImport(XGBoostNtvDllName)]
+    internal static extern int XGBoosterLoadModel(
+        SafeBoosterHandle bHandle, string fileName);
+
+    [DllImport(XGBoostNtvDllName)]
     public static extern int XGBoosterLoadModelFromBuffer(
         IntPtr bHandle, IntPtr buffer, int length);
+
+    [DllImport(XGBoostNtvDllName)]
+    internal static extern int XGBoosterLoadModelFromBuffer(
+        SafeBoosterHandle bHandle, SafeBufferHandle buffer, ulong length);
 
     [DllImport(XGBoostNtvDllName)]
     public static extern int XGBoosterSaveModelToBuffer(

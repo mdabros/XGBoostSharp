@@ -15,11 +15,30 @@ public abstract class XGBModelBase : IDisposable
     {
         var iterations = (int)m_parameters[ParameterNames.n_estimators];
         var booster = new Booster(parameters, dTrain);
-        for (var i = 0; i < iterations; i++)
+        var trained = false;
+        try
         {
-            booster.Update(dTrain, i);
+            for (var i = 0; i < iterations; i++)
+            {
+                booster.Update(dTrain, i);
+            }
+            trained = true;
+            return booster;
         }
-        return booster;
+        finally
+        {
+            if (!trained)
+            {
+                booster.Dispose();
+            }
+        }
+    }
+
+    protected void FitCore(DMatrix matrix)
+    {
+        var previous = m_booster;
+        m_booster = Train(m_parameters, matrix);
+        previous?.Dispose();
     }
 
     // Note that file name extension decides which format the model is saved as.

@@ -38,6 +38,31 @@ public class XGBRegressorTest
     }
 
     [TestMethod]
+    public void XGBRegressorTest_LoadMissingModel_ReportsNativeError()
+    {
+        var missingModel = Path.Combine(Path.GetTempPath(), $"xgboost-{Guid.NewGuid():N}.json");
+
+        var exception = Assert.Throws<Exception>(() => XGBRegressor.LoadFromFile(missingModel));
+
+        Assert.Contains(Path.GetFileName(missingModel), exception.Message);
+    }
+
+    [TestMethod]
+    public void XGBRegressorTest_FailedRefit_PreservesPreviousModel()
+    {
+        using var sut = CreateSut();
+        sut.Fit(TestUtils.DataTrain, TestUtils.LabelsTrain);
+        var expected = sut.Predict(TestUtils.DataTest);
+
+        sut.SetParameter("objective", "unknown-objective");
+
+        var exception = Assert.Throws<Exception>(() => sut.Fit(TestUtils.DataTrain, TestUtils.LabelsTrain));
+
+        Assert.Contains("unknown-objective", exception.Message);
+        TestUtils.AssertAreEqual(expected, sut.Predict(TestUtils.DataTest));
+    }
+
+    [TestMethod]
     public void XGBRegressorTest_SaveAndLoad()
     {
         var dataTrain = TestUtils.DataTrain;

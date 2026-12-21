@@ -1,5 +1,4 @@
 ﻿using System;
-using System.Linq;
 using System.Runtime.InteropServices;
 
 namespace XGBoostSharp.Lib;
@@ -11,42 +10,62 @@ public class DMatrix : IDisposable
 
     public IntPtr Handle => m_safeDMatrixHandle.DangerousGetHandle();
 
+    /// <summary>Gets or sets the row-major labels. A non-empty array must have the same number of labels per sample.</summary>
     public float[] Label
     {
         get => GetFloatInfo(Fields.label);
-        set => SetFloatInfo(Fields.label, value);
+        set
+        {
+            if (value == null)
+            {
+                throw new ArgumentNullException(nameof(value));
+            }
+
+            ValidateLabelCount(value, GetRowCount(), nameof(value));
+            SetFloatInfo(Fields.label, value);
+        }
     }
 
     /// <summary>
     /// Creates a DMatrix from a 2D array of float values with optional labels.
     /// </summary>
-    /// <param name="data">The 2D array containing the feature data.</param>
+    /// <param name="data">A non-empty, rectangular array containing the feature data.</param>
     /// <param name="labels">Optional array of labels corresponding to the data rows. Default is null.</param>
     /// <param name="missing">Value to be treated as missing in the dataset. Default is float.NaN.</param>
     /// <exception cref="DllFailException">Thrown when the native XGBoost library encounters an error during matrix creation.</exception>
     public DMatrix(float[][] data, float[] labels = null, float missing = DefaultMissing)
-        : this(Flatten2DArray(data), (ulong)data.Length, (ulong)data[0].Length, labels, missing)
+        : this(Flatten2DArray(data, nameof(data)), labels, missing)
     {
     }
 
     /// <summary>
     /// Creates a DMatrix from a 2D array of float values with multi-output labels, where each row
     /// of <paramref name="labels"/> contains the target values for one sample.
-    /// XGBoost infers the number of outputs from <c>labels.Length * labels[0].Length / nrows</c>.
+    /// Feature and label rows must be rectangular, with one label row per sample.
     /// </summary>
     /// <param name="data">The 2D array containing the feature data.</param>
     /// <param name="labels">2D array of labels shaped <c>[n_samples, n_outputs]</c>.</param>
     /// <param name="missing">Value to be treated as missing in the dataset. Default is float.NaN.</param>
     /// <exception cref="DllFailException">Thrown when the native XGBoost library encounters an error during matrix creation.</exception>
     public DMatrix(float[][] data, float[][] labels, float missing = DefaultMissing)
-        : this(Flatten2DArray(data), (ulong)data.Length, (ulong)data[0].Length, labels, missing)
+        : this(Flatten2DArray(data, nameof(data)), labels, missing)
+    {
+    }
+
+    DMatrix((float[] Values, ulong Rows, ulong Columns) data, float[] labels, float missing)
+        : this(data.Values, data.Rows, data.Columns, labels, missing)
+    {
+    }
+
+    DMatrix((float[] Values, ulong Rows, ulong Columns) data, float[][] labels, float missing)
+        : this(data.Values, data.Rows, data.Columns, labels, missing)
     {
     }
 
     /// <summary>
     /// Creates a DMatrix from a 1D array of float values with specified dimensions and optional labels.
     /// </summary>
-    /// <param name="data1D">The 1D array containing the feature data in row-major order.</param>
+    /// <param name="data1D">The features in row-major order, with exactly <c>nrows * ncols</c> elements.</param>
     /// <param name="nrows">Number of rows in the matrix.</param>
     /// <param name="ncols">Number of columns in the matrix.</param>
     /// <param name="labels">Optional array of labels corresponding to the data rows. Default is null.</param>
@@ -54,6 +73,18 @@ public class DMatrix : IDisposable
     /// <exception cref="DllFailException">Thrown when the native XGBoost library encounters an error during matrix creation.</exception>
     public DMatrix(float[] data1D, ulong nrows, ulong ncols, float[] labels = null, float missing = DefaultMissing)
     {
+        if (data1D == null)
+        {
+            throw new ArgumentNullException(nameof(data1D));
+        }
+
+        var length = (ulong)data1D.LongLength;
+        if ((ncols != 0 && nrows > length / ncols) || nrows * ncols != length)
+        {
+            throw new ArgumentException("The feature buffer length must equal nrows times ncols.", nameof(data1D));
+        }
+
+        ValidateLabelCount(labels, nrows, nameof(labels));
         var output = NativeMethods.XGDMatrixCreateFromMat(
             data1D, nrows, ncols, missing, out var handle);
 
@@ -62,23 +93,35 @@ public class DMatrix : IDisposable
 
         if (labels != null)
         {
-            Label = labels;
+            var initialized = false;
+            try
+            {
+                SetFloatInfo(Fields.label, labels);
+                initialized = true;
+            }
+            finally
+            {
+                if (!initialized)
+                {
+                    m_safeDMatrixHandle.Dispose();
+                }
+            }
         }
     }
 
     /// <summary>
     /// Creates a DMatrix from a 1D array of float values with specified dimensions and multi-output
     /// labels, where each row of <paramref name="labels"/> contains the target values for one sample.
-    /// XGBoost infers the number of outputs from <c>labels.Length * labels[0].Length / nrows</c>.
+    /// Label rows must be rectangular, with one label row per sample.
     /// </summary>
-    /// <param name="data1D">The 1D array containing the feature data in row-major order.</param>
+    /// <param name="data1D">The features in row-major order, with exactly <c>nrows * ncols</c> elements.</param>
     /// <param name="nrows">Number of rows in the matrix.</param>
     /// <param name="ncols">Number of columns in the matrix.</param>
     /// <param name="labels">2D array of labels shaped <c>[n_samples, n_outputs]</c>.</param>
     /// <param name="missing">Value to be treated as missing in the dataset. Default is float.NaN.</param>
     /// <exception cref="DllFailException">Thrown when the native XGBoost library encounters an error during matrix creation.</exception>
     public DMatrix(float[] data1D, ulong nrows, ulong ncols, float[][] labels, float missing = DefaultMissing)
-        : this(data1D, nrows, ncols, labels != null ? Flatten2DArray(labels) : null, missing)
+        : this(data1D, nrows, ncols, FlattenLabels(labels, nrows), missing)
     {
     }
 
@@ -158,8 +201,52 @@ public class DMatrix : IDisposable
         m_safeDMatrixHandle = handle;
     }
 
-    static float[] Flatten2DArray(float[][] data2D) =>
-        data2D.SelectMany(row => row).ToArray();
+    static float[] FlattenLabels(float[][] labels, ulong rows)
+    {
+        if (labels == null)
+        {
+            return null;
+        }
+        if ((ulong)labels.LongLength != rows)
+        {
+            throw new ArgumentException("There must be one label row per sample.", nameof(labels));
+        }
+
+        return labels.Length == 0 ? [] : Flatten2DArray(labels, nameof(labels)).Values;
+    }
+
+    static void ValidateLabelCount(float[] labels, ulong rows, string parameterName)
+    {
+        if (labels != null && labels.Length != 0 && (rows == 0 || (ulong)labels.LongLength % rows != 0))
+        {
+            throw new ArgumentException("The label count must be a multiple of the sample count.", parameterName);
+        }
+    }
+
+    static (float[] Values, ulong Rows, ulong Columns) Flatten2DArray(float[][] data, string parameterName)
+    {
+        if (data == null)
+        {
+            throw new ArgumentNullException(parameterName);
+        }
+        if (data.Length == 0 || data[0] == null)
+        {
+            throw new ArgumentException("Provide at least one row and no null rows.", parameterName);
+        }
+
+        var width = data[0].Length;
+        var result = new float[checked(data.Length * width)];
+        for (var i = 0; i < data.Length; i++)
+        {
+            var row = data[i];
+            if (row == null || row.Length != width)
+            {
+                throw new ArgumentException("All rows must be non-null and have the same length.", parameterName);
+            }
+            Array.Copy(row, 0, result, i * width, width);
+        }
+        return (result, (ulong)data.LongLength, (ulong)width);
+    }
 
     float[] GetFloatInfo(string field)
     {
