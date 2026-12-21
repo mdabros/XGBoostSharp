@@ -60,7 +60,7 @@ public class XGBClassifierTest
         var sut = CreateSut(learningRate: 0.3f, objective: Objective.Multi.Softmax, numClass: 3);
         sut.Fit(dataTrain, labelsTrain);
 
-        float[] expected = [0, 0, 0, 1, 2, 2];
+        float[] expected = [0, 0, 1, 1, 2, 2];
         var actual = sut.PredictRaw(dataTrain);
 
         TestUtils.AssertAreEqual(expected, actual);
@@ -93,12 +93,12 @@ public class XGBClassifierTest
 
         float[][] expected =
         [
-            [0.418939859f, 0.418790877f, 0.162269279f],
-            [0.547294259f, 0.163445055f, 0.289260715f],
-            [0.418939859f, 0.418790877f, 0.162269279f],
-            [0.1631396f, 0.5467392f, 0.2901212f],
-            [0.2258435f, 0.226117283f, 0.5480392f],
-            [0.2258435f, 0.226117283f, 0.5480392f],
+            [0.568468571f, 0.215765715f, 0.215765715f],
+            [0.568468571f, 0.215765715f, 0.215765715f],
+            [0.215765715f, 0.568468571f, 0.215765715f],
+            [0.215765715f, 0.568468571f, 0.215765715f],
+            [0.215765715f, 0.215765715f, 0.568468571f],
+            [0.215765715f, 0.215765715f, 0.568468571f],
         ];
         var actual = sut.PredictProbability(dataTrain);
 

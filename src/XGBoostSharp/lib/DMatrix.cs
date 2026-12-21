@@ -122,7 +122,20 @@ public class DMatrix : IDisposable
 
     static DMatrix FromFile(string uri, bool silent)
     {
-        var output = NativeMethods.XGDMatrixCreateFromFile(uri, silent ? 1 : 0, out var handle);
+        var config = System.Text.Json.JsonSerializer.Serialize(
+            new
+            {
+                uri,
+                silent = silent ? 1 : 0,
+            },
+            new System.Text.Json.JsonSerializerOptions
+            {
+                Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+            });
+
+        var configBytes = System.Text.Encoding.UTF8.GetBytes(config + '\0');
+        var output = NativeMethods.XGDMatrixCreateFromURI(configBytes, out var handle);
+
         ThrowIfError(output);
         return new DMatrix(new SafeDMatrixHandle(handle));
     }

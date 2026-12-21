@@ -77,13 +77,6 @@ public static class NativeMethods
         IntPtr bHandle, int iter, IntPtr dHandle);
 
     [DllImport(XGBoostNtvDllName)]
-    public static extern int XGBoosterPredict(
-        IntPtr bHandle, IntPtr dHandle,
-        int optionMask, int ntreeLimit,
-        int training, // Only relevant for DART training. See https://github.com/dmlc/xgboost/issues/5601.
-        out ulong predsLen, out IntPtr predsPtr);
-
-    [DllImport(XGBoostNtvDllName)]
     public static extern int XGBoosterPredictFromDMatrix(
         IntPtr handle, IntPtr dmat, byte[] jsonConfig,
         out IntPtr outShape, out ulong outDim, out IntPtr outResult);
@@ -105,13 +98,13 @@ public static class NativeMethods
         IntPtr bHandle, byte[] jsonConfig, out ulong outLen, out IntPtr outDptr);
 
     [DllImport(XGBoostNtvDllName)]
-    public static extern int XGDMatrixCreateFromFile(
-        string fname, int silent, out IntPtr dMatrixHandle);
+    public static extern int XGDMatrixCreateFromURI(
+        byte[] config, out IntPtr dMatrixHandle);
 
     [DllImport(XGBoostNtvDllName)]
     public static extern int XGBoosterDumpModel(
         IntPtr handle, string fmap,
-        int with_stats, out int out_len,
+        int with_stats, out ulong out_len,
         out IntPtr dumpStr);
 
     [DllImport(XGBoostNtvDllName)]

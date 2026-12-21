@@ -1,14 +1,14 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <TargetFramework>$(TestTargetFramework)</TargetFramework>
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="libxgboost-3.2.0-linux-x64" Version="1.0.0" />
-    <PackageReference Include="libxgboost-3.2.0-osx-x64" Version="1.0.3" />
-    <PackageReference Include="libxgboost-3.2.0-osx-arm64" Version="1.0.3" />
-    <PackageReference Include="libxgboost-3.2.0-win-x64" Version="1.0.0" />
+    <PackageReference Include="libxgboost-3.5.0-linux-x64" Version="1.0.4" />
+    <PackageReference Include="libxgboost-3.5.0-osx-x64" Version="1.0.4" />
+    <PackageReference Include="libxgboost-3.5.0-osx-arm64" Version="1.0.4" />
+    <PackageReference Include="libxgboost-3.5.0-win-x64" Version="1.0.4" />
     <PackageReference Include="MSTest" Version="4.5.3" />
   </ItemGroup>
 
