@@ -191,7 +191,7 @@ public class XGBClassifier : XGBModelBase
     /// </param>
     public void Fit(DMatrix matrix)
     {
-        m_booster = Train(m_parameters, matrix);
+        FitCore(matrix);
     }
 
     public void SetParameter(string parameterName, object parameterValue) =>

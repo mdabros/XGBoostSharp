@@ -184,7 +184,7 @@ public class XGBRegressor : XGBModelBase
     /// </param>
     public void Fit(DMatrix dMatrix)
     {
-        m_booster = Train(m_parameters, dMatrix);
+        FitCore(dMatrix);
     }
 
     public void SetParameter(string parameterName, object parameterValue) =>

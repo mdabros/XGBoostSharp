@@ -14,12 +14,25 @@ public abstract class XGBModelBase : IDisposable
     protected Booster Train(IDictionary<string, object> parameters, DMatrix dTrain)
     {
         var iterations = (int)m_parameters[ParameterNames.n_estimators];
-        var booster = new Booster(parameters, dTrain);
-        for (var i = 0; i < iterations; i++)
+        return NativeApi.Initialize(new Booster(parameters, dTrain), booster =>
         {
-            booster.Update(dTrain, i);
+            for (var i = 0; i < iterations; i++)
+            {
+                booster.Update(dTrain, i);
+            }
+        });
+    }
+
+    protected void FitCore(DMatrix matrix)
+    {
+        if (m_disposed)
+        {
+            throw new ObjectDisposedException(GetType().Name);
         }
-        return booster;
+
+        var previous = m_booster;
+        m_booster = Train(m_parameters, matrix);
+        previous?.Dispose();
     }
 
     // Note that file name extension decides which format the model is saved as.

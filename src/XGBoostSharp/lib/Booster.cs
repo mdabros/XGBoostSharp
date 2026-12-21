@@ -1,10 +1,8 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
-using System.Linq;
 using System.Runtime.InteropServices;
-using System.Text;
-using System.Text.Json;
+using static XGBoostSharp.Lib.NativeApi;
 using static XGBoostSharp.Lib.ParameterNames;
 
 namespace XGBoostSharp.Lib;
@@ -13,59 +11,83 @@ public class Booster : IDisposable
 {
     readonly SafeBoosterHandle m_safeBoosterHandle;
 
-    public IntPtr Handle => m_safeBoosterHandle.DangerousGetHandle();
-
     public Booster(IDictionary<string, object> parameters, DMatrix train)
+        : this(train)
     {
-        var dmats = new[] { train.Handle };
-        ThrowIfError(NativeMethods.XGBoosterCreate(dmats, (ulong)dmats.Length, out var handle));
-        m_safeBoosterHandle = new SafeBoosterHandle(handle);
-        SetParameters(parameters);
+        Initialize(m_safeBoosterHandle, _ => SetParameters(parameters));
     }
 
     public Booster(DMatrix train)
     {
-        var dmats = new[] { train.Handle };
-        ThrowIfError(NativeMethods.XGBoosterCreate(dmats, (ulong)dmats.Length, out var handle));
-        m_safeBoosterHandle = new SafeBoosterHandle(handle);
+        var trainHandle = train.SafeHandle;
+        var trainRef = false;
+        try
+        {
+            // P/Invoke cannot marshal arrays of SafeHandle.
+            trainHandle.DangerousAddRef(ref trainRef);
+            ThrowIfError(NativeMethods.XGBoosterCreate([trainHandle.DangerousGetHandle()], 1, out var handle));
+            m_safeBoosterHandle = handle;
+        }
+        finally
+        {
+            if (trainRef) trainHandle.DangerousRelease();
+        }
     }
 
     public Booster(string fileName)
     {
         ThrowIfError(NativeMethods.XGBoosterCreate(null, 0, out var handle));
-        ThrowIfError(NativeMethods.XGBoosterLoadModel(handle, fileName));
-        m_safeBoosterHandle = new SafeBoosterHandle(handle);
+        m_safeBoosterHandle = Initialize(handle, booster =>
+            ThrowIfError(NativeMethods.XGBoosterLoadModel(booster, Utf8(fileName))));
     }
 
     public Booster(byte[] bytes)
     {
-        using var handle = new SafeBufferHandle(bytes.Length);
-        Marshal.Copy(bytes, 0, handle.DangerousGetHandle(), bytes.Length);
+        if (bytes == null) throw new ArgumentNullException(nameof(bytes));
+        if (bytes.Length == 0) throw new ArgumentException("Model data cannot be empty.", nameof(bytes));
         ThrowIfError(NativeMethods.XGBoosterCreate(null, 0, out var boosterHandle));
-        ThrowIfError(NativeMethods.XGBoosterLoadModelFromBuffer(boosterHandle,
-            handle.DangerousGetHandle(), bytes.Length));
-        m_safeBoosterHandle = new SafeBoosterHandle(boosterHandle);
+        m_safeBoosterHandle = Initialize(boosterHandle, booster =>
+            ThrowIfError(NativeMethods.XGBoosterLoadModelFromBuffer(booster, bytes, (ulong)bytes.Length)));
     }
 
     public byte[] SaveRaw(string rawFormat = ModelFormat.Ubj)
     {
-        var jsonConfig = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new { format = rawFormat }) + '\0');
-        ThrowIfError(NativeMethods.XGBoosterSaveModelToBuffer(Handle,
+        var jsonConfig = SerializeConfig(new { format = rawFormat });
+        ThrowIfError(NativeMethods.XGBoosterSaveModelToBuffer(m_safeBoosterHandle,
             jsonConfig, out var outLen, out var outDptr));
 
-        var buffer = new byte[(int)outLen];
+        var buffer = new byte[checked((int)outLen)];
         Marshal.Copy(outDptr, buffer, 0, buffer.Length);
+        GC.KeepAlive(m_safeBoosterHandle);
         return buffer;
     }
 
     public void Update(DMatrix train, int iteration) =>
-        ThrowIfError(NativeMethods.XGBoosterUpdateOneIter(Handle, iteration, train.Handle));
+        ThrowIfError(NativeMethods.XGBoosterUpdateOneIter(m_safeBoosterHandle, iteration, train.SafeHandle));
 
     internal string Evaluate(DMatrix train, DMatrix test, int iteration)
     {
-        ThrowIfError(NativeMethods.XGBoosterEvalOneIter(
-            Handle, iteration, [train.Handle, test.Handle], ["train", "test"], 2, out var result));
-        return Marshal.PtrToStringAnsi(result);
+        var trainHandle = train.SafeHandle;
+        var testHandle = test.SafeHandle;
+        var trainRef = false;
+        var testRef = false;
+        try
+        {
+            trainHandle.DangerousAddRef(ref trainRef);
+            testHandle.DangerousAddRef(ref testRef);
+            var result = IntPtr.Zero;
+            WithUtf8Strings(["train", "test"], names => NativeMethods.XGBoosterEvalOneIter(
+                m_safeBoosterHandle, iteration,
+                [trainHandle.DangerousGetHandle(), testHandle.DangerousGetHandle()], names, 2, out result));
+            var evaluation = ReadUtf8(result);
+            GC.KeepAlive(m_safeBoosterHandle);
+            return evaluation;
+        }
+        finally
+        {
+            if (testRef) testHandle.DangerousRelease();
+            if (trainRef) trainHandle.DangerousRelease();
+        }
     }
 
     public float[] Predict(DMatrix test)
@@ -75,10 +97,10 @@ public class Booster : IDisposable
             throw new ArgumentNullException(nameof(test));
         }
 
-        var configBytes = Encoding.UTF8.GetBytes(
-            """{"type":0,"training":false,"iteration_begin":0,"iteration_end":0,"strict_shape":false}""" + '\0');
+        var configBytes = Utf8(
+            """{"type":0,"training":false,"iteration_begin":0,"iteration_end":0,"strict_shape":false}""");
         ThrowIfError(NativeMethods.XGBoosterPredictFromDMatrix(
-            Handle, test.Handle, configBytes, out var shapePtr, out var dims, out var predsPtr));
+            m_safeBoosterHandle, test.SafeHandle, configBytes, out var shapePtr, out var dims, out var predsPtr));
         return CopyPredictions(predsPtr, shapePtr, dims, out _);
     }
 
@@ -133,31 +155,29 @@ public class Booster : IDisposable
 
         if (predLeaf) AssignType(PredictionType.TypePredLeaf);
 
-        var configBytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(args) + '\0');
+        var configBytes = SerializeConfig(args);
 
         ThrowIfError(NativeMethods.XGBoosterPredictFromDMatrix(
-            Handle, data.Handle, configBytes, out var shapePtr, out var dims, out var predsPtr));
+            m_safeBoosterHandle, data.SafeHandle, configBytes, out var shapePtr, out var dims, out var predsPtr));
 
         return ProcessPredictions(predsPtr, shapePtr, dims);
     }
 
-    static float[] CopyPredictions(IntPtr predsPtr, IntPtr shapePtr, ulong dims, out long[] shape)
+    float[] CopyPredictions(IntPtr predsPtr, IntPtr shapePtr, ulong dims, out long[] shape)
     {
-        shape = new long[dims];
-        Marshal.Copy(shapePtr, shape, 0, (int)dims);
-
-        var length = shape.Aggregate(1L, (acc, val) => acc * val);
-
-        if (length > int.MaxValue)
+        shape = ReadShape(shapePtr, dims);
+        var length = 1;
+        foreach (var dimension in shape)
         {
-            throw new InvalidOperationException(
-                "The length of the predictions array exceeds the maximum allowed size.");
+            length = checked(length * (int)dimension);
         }
 
-        return GetPredictionsArray(predsPtr, (ulong)length);
+        var predictions = ReadFloats(predsPtr, (ulong)length);
+        GC.KeepAlive(m_safeBoosterHandle);
+        return predictions;
     }
 
-    static Array ProcessPredictions(IntPtr predsPtr, IntPtr shapePtr, ulong dims)
+    Array ProcessPredictions(IntPtr predsPtr, IntPtr shapePtr, ulong dims)
     {
         var predictions = CopyPredictions(predsPtr, shapePtr, dims, out var shape);
         /*
@@ -195,14 +215,6 @@ public class Booster : IDisposable
         var result = new float[dim1, dim2, dim3, dim4];
         Buffer.BlockCopy(array, 0, result, 0, array.Length * sizeof(float));
         return result;
-    }
-
-    public static float[] GetPredictionsArray(IntPtr predsPtr, ulong predsLen)
-    {
-        var length = (int)predsLen;
-        var preds = new float[length];
-        Marshal.Copy(predsPtr, preds, 0, length);
-        return preds;
     }
 
     public void SetParameters(IDictionary<string, object> parameters)
@@ -253,30 +265,31 @@ public class Booster : IDisposable
     }
 
     public void SetParameter(string name, string val) =>
-        ThrowIfError(NativeMethods.XGBoosterSetParam(Handle, name, val));
+        ThrowIfError(NativeMethods.XGBoosterSetParam(m_safeBoosterHandle, Utf8(name), Utf8(val)));
 
     public void Save(string fileName) =>
-        ThrowIfError(NativeMethods.XGBoosterSaveModel(Handle, fileName));
+        ThrowIfError(NativeMethods.XGBoosterSaveModel(m_safeBoosterHandle, Utf8(fileName)));
 
     public string[] DumpModelEx(string fmap, int with_stats)
     {
-        ThrowIfError(NativeMethods.XGBoosterDumpModel(Handle, fmap, with_stats, out var length, out var treePtr));
-        var trees = new string[checked((int)length)];
+        ThrowIfError(NativeMethods.XGBoosterDumpModel(
+            m_safeBoosterHandle, Utf8(fmap), with_stats, out var length, out var treePtr));
+        var trees = ReadStrings(treePtr, length);
+        GC.KeepAlive(m_safeBoosterHandle);
         for (var i = 0; i < trees.Length; i++)
         {
-            var ipt1 = Marshal.ReadIntPtr(treePtr, i * IntPtr.Size);
-            trees[i] = $"booster[{i}]\n{Marshal.PtrToStringAnsi(ipt1)}";
+            trees[i] = $"booster[{i}]\n{trees[i]}";
         }
         return trees;
     }
 
     public Dictionary<string, float> FeatureScore(string importanceType)
     {
-        var jsonImportanceType = JsonSerializer.Serialize(new { importance_type = importanceType });
+        var jsonImportanceType = SerializeConfig(new { importance_type = importanceType });
 
         // See: https://xgboost.readthedocs.io/en/stable/dev/group__Booster.html#ga13c99414c4631fff42b81be28ecd52bd
         var result = NativeMethods.XGBoosterFeatureScore(
-            Handle,
+            m_safeBoosterHandle,
             jsonImportanceType,
             out var nOutFeatures,
             out var featuresHandle,
@@ -286,36 +299,24 @@ public class Booster : IDisposable
 
         ThrowIfError(result);
 
-        // Extract the feature names and scores from the native memory.
-        var featureNames = new string[nOutFeatures];
-        for (ulong i = 0; i < nOutFeatures; i++)
+        var shape = ReadShape(shapeHandle, outDim);
+        if (shape.Length == 0 || shape[0] != checked((long)nOutFeatures) ||
+            shape.Length > 2 || (shape.Length == 2 && shape[1] != 1))
         {
-            var featurePtr = Marshal.ReadIntPtr(featuresHandle, (int)(i * (ulong)IntPtr.Size));
-            featureNames[i] = Marshal.PtrToStringAnsi(featurePtr);
+            throw new NotSupportedException("Feature importance requires one score per feature.");
         }
 
-        var shape = new int[(int)outDim];
-        Marshal.Copy(shapeHandle, shape, 0, shape.Length);
-
-        var totalScores = shape.Aggregate(1, (acc, val) => acc * val);
-        var scoreArray = new float[totalScores];
-        Marshal.Copy(scoresHandle, scoreArray, 0, totalScores);
+        var featureNames = ReadStrings(featuresHandle, nOutFeatures);
+        var scoreArray = ReadFloats(scoresHandle, nOutFeatures);
+        GC.KeepAlive(m_safeBoosterHandle);
 
         var results = new Dictionary<string, float>();
-        for (ulong i = 0; i < nOutFeatures; i++)
+        for (var i = 0; i < featureNames.Length; i++)
         {
             results[featureNames[i]] = scoreArray[i];
         }
 
         return results;
-    }
-
-    static void ThrowIfError(int output)
-    {
-        if (output != 0)
-        {
-            throw new DllFailException(NativeMethods.XGBGetLastError());
-        }
     }
 
     void DisposeManagedResources()

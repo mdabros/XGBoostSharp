@@ -90,6 +90,21 @@ dmatrix.SetFeatureNames(["age", "fare", "pclass", "sibsp"]);
 dmatrix.SetFeatureTypes([FeatureType.Integer, FeatureType.Float, FeatureType.Integer, FeatureType.Integer]);
 ```
 
+## Native runtime
+
+This wrapper targets XGBoost 3.5.0. Inspect the loaded library independently of the NuGet package version:
+
+```csharp
+Console.WriteLine(XGBoostRuntime.Version);
+Console.WriteLine(XGBoostRuntime.BuildInfo.UseCuda); // Compiled with CUDA, not a device check.
+Console.WriteLine(XGBoostRuntime.BuildInfo.Json);
+```
+
+**Breaking change:** Native bindings and handles are internal. Use `Booster` and `DMatrix`
+instead of `NativeMethods`, raw handles, or `Booster.GetPredictionsArray`. Native errors
+raise `XGBoostException`. Calling `Fit` on a disposed estimator throws `ObjectDisposedException`.
+Do not dispose a model or matrix while an operation is in progress.
+
 ## Installation
 
 1. Get the latest version of the managed packages from nuget.org.
